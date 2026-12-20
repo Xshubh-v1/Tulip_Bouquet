@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tulip Bouquet</title>
+<meta name="claude:search" content="Animated pink tulip bouquet at sunset, drawn entirely from text characters on a black canvas. Paper wrap, ribbon, tulips and falling petals form in an intro, then the bouquet turns and sways. ASCII art, 3D particle render, ported from a Python pygame script.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;background:#050505;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{width:auto;height:auto;max-width:100vw;max-height:100%;display:block}
+#bar{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;gap:8px;padding:8px;justify-content:center;opacity:.5}
+#bar button{font:13px monospace;color:#ddd;background:#111c;border:1px solid #555;border-radius:6px;padding:6px 12px}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#d9b8b0;font:15px monospace;pointer-events:none}
+</style></head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="bar"><button id="bp">pause</button><button id="br">restart</button><button id="bs">record</button></div>
+<div id="msg">growing bouquet…</div>
+<script>
+"use strict";
+const W=1080,H=1920,FPS=30,TAU=Math.PI*2,PI=Math.PI,INTRO=4,LOOP=11,SEED=7;
+const PT=[0,.42],TT=[.14,.88],SPT=[.26,.92],RT=[.62,.97],BT=[.52,1],ENTRY_D=8.5,ENTRY_F=.52,ENTRY_DIP=.09;
+const TULIPS=[[.05,-1.05],[-1,-.85],[.98,-.72],[-1.6,-.15],[1.55,-.15],[-.52,-.2],[.55,-.15],[-1.12,.62],[1.08,.66],[.08,.62],[-.45,1.25],[.62,1.3]];
+const TH=1.24,TW=1.16,LEAFS=20,SPRAYS=40,BPS=11,TURN=23,SWAY=.05,BREATH=.22,TILT=20,CD=17,VW=5.7,CEN=-.55;
+const SUN_SHADOW=.3,SUN_DRIFT=.9,DUSTN=70,RAYL=.3,GROW=.95,NP=190,NFALL=30,PSIZE=[.17,.3],VT=1.6,VA=3,VF=.52;
+const BRIGHT=1.55,OUTLINE=.52,OCC=.62,TRANSL=.42,FILL=.56,USER="diamondart.dev";
+const C={pink:[246,112,146],deep:[206,30,86],pale:[255,230,226],base:[244,226,170],stem:[112,150,70],ll:[116,160,66],ld:[22,56,26],twig:[116,136,60],pl:[250,228,196],pd:[150,108,76],rl:[255,176,180],rd:[176,78,92],sun:[255,232,198],shade:[228,184,170],dust:[255,206,130],ray:[255,176,104],glow:[255,214,140],anther:[92,62,40],pistil:[222,218,132],white:[255,255,255],bg:[5,5,5],cream:[255,244,216]};
+const BLOS=[[255,246,224],[255,246,224],[236,150,168],[188,196,134]];
+const TOK=[[" "," "," "],["(;)","tulip()","tulip{}bloom()"],["|;","stem|","stem()"],[";,","leaf;","leaf()"],["*","*o","@*"],[":;","wrap=","paper[]="],["=-","bow()","ribbon[]"],["~","petal","petal"]];
+const TU=1,SM=2,LF=3,BL=4,PA=5,RI=6,PE=7,KNOT=[0,-2.3,0];
+const KEY=(()=>{const v=[-.62,.55,.56],l=Math.hypot(...v);return v.map(x=>x/l)})();
+const FONTS="Consolas,JetBrainsMono,'Courier New','DejaVu Sans Mono',Menlo,monospace";
+const CELLW=5,CELLH=9,COLS=Math.ceil(W/CELLW),ROWS=Math.ceil(H/CELLH),TOT=COLS*ROWS,GW=COLS*CELLW,GH=ROWS*CELLH;
+const FOCAL=W*CD/VW,SP=.97*CELLW/FOCAL*CD,CX=W/2,CY=H/2;
+function rng(seed){let a=seed>>>0;const f=()=>{a=a+0x6D2B79F5>>>0;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296};f.u=(l,h)=>l+(h-l)*f();f.n=()=>Math.sqrt(-2*Math.log(1-f()))*Math.cos(TAU*f());f.i=n=>Math.floor(f()*n);return f}
+const clip=(x,l,h)=>x<l?l:x>h?h:x;
+const ss=(a,b,x)=>{x=clip((x-a)/(b-a),0,1);return x*x*(3-2*x)};
+const nz=v=>{const l=Math.hypot(v[0],v[1],v[2])||1e-9;return[v[0]/l,v[1]/l,v[2]/l]};
+const cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const lin=(a,b,n,e=true)=>{const r=new Float64Array(n);for(let i=0;i<n;i++)r[i]=a+(b-a)*i/(e?Math.max(n-1,1):n);return r};
+const lag=(k,v,x)=>{let s=0;for(let i=0;i<5;i++){let p=v[i];for(let j=0;j<5;j++)if(j!=i)p*=(x-k[j])/(k[i]-k[j]);s+=p}return s};
+const lp3=(Q,A,B,t)=>{for(let k=0;k<3;k++)Q[k]=A[k]+(B[k]-A[k])*t};
+const mt=(Q,B,t)=>{for(let k=0;k<3;k++)Q[k]+=(B[k]-Q[k])*t};
+const dome=(x,z)=>1.55-.24*x*x-.62*z;
+function grid(R,Cn,f){const p=new Float64Array(R*Cn*3),c=new Float32Array(R*Cn*3),P=[0,0,0],Q=[0,0,0];let o=0;for(let i=0;i<R;i++)for(let j=0;j<Cn;j++){f(i,j,P,Q);p[o]=P[0];p[o+1]=P[1];p[o+2]=P[2];c[o]=Q[0];c[o+1]=Q[1];c[o+2]=Q[2];o+=3}return{p,c}}
+function nrmG(p,R,Cn){const n=new Float32Array(R*Cn*3),at=(i,j,k)=>p[(i*Cn+j)*3+k];for(let i=0;i<R;i++)for(let j=0;j<Cn;j++){const a=Math.min(i+1,R-1),b=Math.max(i-1,0),c=Math.min(j+1,Cn-1),d=Math.max(j-1,0),fa=a-b||1,fc=c-d||1;const u=[0,1,2].map(k=>(at(a,j,k)-at(b,j,k))/fa),v=[0,1,2].map(k=>(at(i,c,k)-at(i,d,k))/fc);const w=nz(cr(u,v)),o=(i*Cn+j)*3;n[o]=w[0];n[o+1]=w[1];n[o+2]=w[2]}return n}
+const bez=(P,n)=>{const r=[];for(let i=0;i<n;i++){const t=i/(n-1),a=(1-t)**3,b=3*t*(1-t)**2,c=3*t*t*(1-t),d=t**3;r.push([0,1,2].map(k=>a*P[0][k]+b*P[1][k]+c*P[2][k]+d*P[3][k]))}return r};
+const plen=p=>{let s=0;for(let i=1;i<p.length;i++)s+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1],p[i][2]-p[i-1][2]);return s};
+const resamp=(p,n)=>{const r=[];for(let i=0;i<n;i++){const x=i/(n-1)*(p.length-1),a=Math.floor(x),b=Math.min(a+1,p.length-1),f=x-a;r.push([0,1,2].map(k=>p[a][k]+(p[b][k]-p[a][k])*f))}return r};
+const grad=p=>p.map((_,i)=>{const a=Math.min(i+1,p.length-1),b=Math.max(i-1,0);return[0,1,2].map(k=>(p[a][k]-p[b][k])/((a-b)||1))});
+function tube(path,rad,sp){const n=Math.max(3,Math.floor(plen(path)/sp)),c=resamp(path,n),pr=[].concat(rad);
+ const rv=Array.from({length:n},(_,i)=>{const x=i/(n-1)*(pr.length-1),a=Math.floor(x),b=Math.min(a+1,pr.length-1);return pr[a]+(pr[b]-pr[a])*(x-a)});
+ const m=Math.max(6,Math.floor(TAU*Math.max(...rv)/sp)),tg=grad(c).map(nz),pos=new Float64Array(n*m*3),nr=new Float32Array(n*m*3);let o=0;
+ for(let i=0;i<n;i++){const sd=nz(cr(tg[i],[.31,.22,.92])),up=cr(sd,tg[i]);for(let j=0;j<m;j++){const a=TAU*j/m,co=Math.cos(a),si=Math.sin(a);for(let k=0;k<3;k++){const q=sd[k]*co+up[k]*si;nr[o]=q;pos[o]=c[i][k]+q*rv[i];o++}}}
+ return{pos,nr,n,m}}
+// ---------- bouquet geometry ----------
+const r1=rng(SEED),r2=rng(SEED+2),r3=rng(SEED+3),r4=rng(SEED+1);
+const S=19;let D=new Float32Array(1<<22),N=0;const kinds=[],delays=[],heads=[];
+const A3=(a,i,k)=>a.length===3?a[k]:a[3*i+k];
+function item(k,d,e){heads.push(nz(e));kinds.push(k);delays.push(d||0)}
+function add(n,off,loc,nrm,col,mat,opn,nro,arr,keep){const bend=mat===TU||mat===SM||mat===LF||mat===BL,it=kinds.length-1;
+ for(let i=0;i<n;i++){if(keep&&!keep[i])continue;if((N+1)*S>D.length){const d=new Float32Array(D.length*2);d.set(D);D=d}const o=N++*S;
+  for(let k=0;k<3;k++){const l=loc?A3(loc,i,k):0;D[o+k]=A3(off,i,k)+l;D[o+3+k]=opn?A3(opn,i,k)-l:0;D[o+6+k]=A3(nrm,i,k);D[o+9+k]=nro?A3(nro,i,k):D[o+6+k];D[o+12+k]=A3(col,i,k)}
+  D[o+15]=typeof arr==="number"?arr:arr[i];const oy=A3(off,i,1);D[o+16]=bend?clip(oy/4,0,1.3)**2:0;D[o+17]=mat;D[o+18]=it}}
+function paper(){item(PA,0,[0,1,0]);
+ [[5,.5],[7,.1]].forEach(([cn,tn],L)=>{const Na=Math.floor(TAU*2.6/SP),Ns=Math.floor(5.8/SP),a=lin(-PI,PI,Na,false),s=lin(0,1,Ns),arr=new Float32Array(Ns*Na),keep=new Uint8Array(Ns*Na);
+  const g=grid(Ns,Na,(i,j,P,Q)=>{const A=a[j],Sx=s[i],side=Math.abs(A)/PI,wedge=Math.abs((((A/TAU*cn+tn)%1)+1)%1*2-1),limit=.35+.5*ss(0,.55,side)+.1*ss(.5,1,side),q=Sx*(limit+.12*wedge*ss(.05,.3,side)-.05*L),fold=Math.sin(A*9+1.4*L)+.5*Math.sin(A*16+2),lip=ss(.8,1,Sx)*(1-ss(.35,.75,side));
+   let r=.3+2.35*q**.8+.1*L*ss(.1,.5,q)+.14*lip;r+=.055*fold*ss(0,.2,q)*(1-.6*q);P[0]=r*Math.sin(A);P[1]=5*q-.16*lip*lip;P[2]=r*Math.cos(A);
+   lp3(Q,C.pd,C.pl,clip(.66+.16*fold*(1-.6*q)+.1*Sx-.35*Math.exp(-((q/.07)**2)),0,1));mt(Q,C.cream,.8*ss(.975,.99,Sx));
+   const k=i*Na+j;arr[k]=.15+.85*q;keep[k]=(L==1&&side>.62&&Sx<.8)?0:1});
+  add(Ns*Na,g.p,null,nrmG(g.p,Ns,Na),g.c,PA,null,null,arr,keep)});
+ const Na=Math.floor(TAU*1.4/SP),Ns=Math.floor(2.5/SP),a=lin(0,TAU,Na,false),s=lin(0,1,Ns),arr=new Float32Array(Ns*Na),keep=new Uint8Array(Ns*Na);
+ const g=grid(Ns,Na,(i,j,P,Q)=>{const A=a[j],Sx=s[i],fold=Math.sin(A*7)+.5*Math.sin(A*12+1),r=(.3+.72*Math.sin(PI/2*Sx**.8))*(1+.1*fold*(1-.4*Sx));
+  P[0]=r*Math.sin(A);P[1]=-1.75*Sx+.05*fold*Sx;P[2]=r*Math.cos(A);lp3(Q,C.pd,C.pl,clip(.55+.26*fold+.15*Sx,0,1));const k=i*Na+j;arr[k]=.45*Sx;keep[k]=Math.cos(A)>-.55?1:0});
+ add(Ns*Na,g.p,null,nrmG(g.p,Ns,Na),g.c,PA,null,null,arr,keep)}
+function ribbon(){item(RI,0,[0,1,0]);
+ const Na=Math.floor(TAU*.5/SP),Nh=Math.max(6,Math.floor(.3/SP)),a=lin(0,TAU,Na,false),h=lin(-1,1,Nh),arr=new Float32Array(Nh*Na);
+ const g=grid(Nh,Na,(i,j,P,Q)=>{P[0]=.4*Math.sin(a[j]);P[1]=.13*h[i];P[2]=.4*Math.cos(a[j]);lp3(Q,C.rd,C.rl,.6+.3*Math.cos(h[i]*7));arr[i*Na+j]=.3*Math.abs((((a[j]-PI)%TAU+TAU)%TAU)/PI-1)});
+ add(Nh*Na,[0,0,0],g.p,nrmG(g.p,Nh,Na),g.c,RI,null,null,arr,null);
+ const fr=[0,.02,.46];
+ for(const sg of[-1,1]){const lo=bez([[0,0,0],[sg*1.25,.95,.2],[sg*1.75,-.7,.34],[0,0,.1]],80),tl=bez([[0,0,.05],[sg*.35,-.5,.42],[sg*.5,-1.15,.75],[sg*1.05,-2.05,.8]],60);
+  for(const[path,wd]of[[lo,.14],[tl,.15]]){const n=Math.floor(plen(path)/SP*1.2),ce=resamp(path,n),fl=grad(ce).map(q=>nz(cr(q,[0,0,1]))),ac=fl.map(q=>nz([.8*q[0],.8*q[1],.8*q[2]+.5])),nv=Math.max(7,Math.floor(2*wd/SP*1.2)),v=lin(-1,1,nv),arr=new Float32Array(n*nv);
+   const g=grid(n,nv,(i,j,P,Q)=>{const t=i/(n-1),w=wd*(.35+.65*ss(0,.2,t));for(let k=0;k<3;k++)P[k]=fr[k]+ce[i][k]+ac[i][k]*w*v[j];lp3(Q,C.rd,C.rl,clip(.55+.35*Math.sin(9*t+sg)+.25*Math.abs(v[j])**4,0,1));arr[i*nv+j]=.32+.68*t});
+   add(n*nv,[0,0,0],g.p,nrmG(g.p,n,nv),g.c,RI,null,null,arr,null)}}
+ const bn=900,bp=new Float32Array(bn*3),bl=new Float32Array(bn*3);
+ for(let i=0;i<bn;i++){const b=nz([r2.n(),r2.n(),r2.n()]);bl[3*i]=b[0];bl[3*i+1]=b[1];bl[3*i+2]=b[2];bp[3*i]=fr[0]+b[0]*.15;bp[3*i+1]=fr[1]+b[1]*.14;bp[3*i+2]=fr[2]+.08+b[2]*.1}
+ add(bn,[0,0,0],bp,bl,C.rl,RI,null,null,.28,null)}
+function stem(end,rad,col,mat){const e=[end[0]-KNOT[0],end[1]-KNOT[1],end[2]-KNOT[2]],path=bez([[0,0,0],[e[0]*.15,e[1]*.35,e[2]*.15],[e[0]*.75,e[1]*.68,e[2]*.75],e],40),t=tube(path,rad,SP);add(t.n*t.m,t.pos,null,t.nr,col,mat,null,null,0,null);return path}
+function frameOf(ax,spin){const ref=Math.abs(ax[1])>.9?[0,0,1]:[0,1,0],sd=nz(cr(ref,ax)),ot=cr(sd,ax),c=Math.cos(spin),s=Math.sin(spin);return[[0,1,2].map(k=>c*sd[k]+s*ot[k]),ax,[0,1,2].map(k=>c*ot[k]-s*sd[k])]}
+function tulip(k,base){const e=[base[0]-KNOT[0],base[1]-KNOT[1],base[2]-KNOT[2]];item(TU,k/(TULIPS.length-1),e);
+ const size=r1.u(.88,1.1),deep=r1.u(0,.55),loose=r1.u(.35,1),path=stem(base,.055,C.stem,SM),L=path.length,pe=path[L-1],pb=path[L-6];
+ const d0=nz([pe[0]-pb[0],pe[1]-pb[1],pe[2]-pb[2]]),ax=nz([d0[0]+r1.u(-.2,.2),d0[1]+r1.u(-.2,.2),d0[2]+r1.u(-.2,.2)+.12]),F=frameOf(ax,r1.u(0,TAU));
+ const KN=[0,.14,.42,.75,1],cl=[.04,.25,.35,.27,.08],op=[.04,.29,.43,.41,.35].map((v,i)=>cl[i]+loose*(v-cl[i]));
+ const Rn=Math.floor(1.25*TH/SP),Cn=Math.floor(1.15/SP),s=lin(0,1,Rn),u=lin(-1,1,Cn),outl=s.map(x=>Math.sin(PI*(.15+.62*x))**.65*(1-x**6)**.55),rc=s.map(x=>lag(KN,cl,x)*TW),ro=s.map(x=>lag(KN,op,x)*TW);
+ for(let pt=0;pt<6;pt++){const outer=pt%2==0,turn=r1.u(-.1,.1),tall=r1.u(.93,1.06),lean=r1.u(-.03,.05),wave=r1.u(0,TAU),drops=[];
+  if(outer)for(let d=0;d<3;d++)drops.push([r1.u(.25,.85),r1.u(-.7,.7),r1.u(.026,.04)]);
+  const pos=(rr,fl)=>(i,j,P)=>{const x=s[i],uu=u[j],ang=TAU*pt/6+turn+62*PI/180*outl[i]*uu;let r=rr[i]*((outer?1.07:.9)+.06*uu-.07*uu*uu);
+   r+=lean*fl*x*x+.02*Math.exp(-((uu/.1)**2))*Math.sin(PI*x)+.01*Math.cos(uu*11)*Math.sin(PI*x)+(.012*Math.sin(5*uu+wave)*Math.abs(uu)+.05*fl*(1-uu*uu))*x**5;
+   const hh=TH*tall*x*(outer?1:1.04)-.035*fl*x**6,px=r*Math.cos(ang)*size,py=hh*size,pz=r*Math.sin(ang)*size;for(let k=0;k<3;k++)P[k]=px*F[0][k]+py*F[1][k]+pz*F[2][k]};
+  const g0=grid(Rn,Cn,pos(rc,0)),g1=grid(Rn,Cn,pos(ro,loose)),f0=pos(rc,0),Q0=[0,0,0];
+  const cg=grid(Rn,Cn,(i,j,P,Q)=>{const x=s[i],uu=u[j],au=Math.abs(uu),border=.7+.07*Math.sin(17*x+wave)+.05*Math.sin(31*x+2*wave*Math.sign(uu))-.3*ss(.55,1,x),flame=ss(border+.2,border-.22,au);
+   lp3(Q,C.pale,C.pink,flame*(.55+.45*ss(1,.6,x)));const heart=Math.exp(-((uu/(.48-.22*x))**2))*ss(.98,.4,x);mt(Q,C.deep,clip(.72*heart+deep*.45*flame,0,1));
+   const vein=(.5+.5*Math.cos(uu*14*(1-.2*x)+.5*Math.sin(5*x+wave)))**3;mt(Q,C.deep,.3*vein*flame);mt(Q,C.pale,.35*Math.exp(-((uu/.07)**2))*ss(.95,.5,x)*ss(.1,.3,x));mt(Q,C.base,.85*ss(.22,.02,x));
+   if(!outer){const f=.92-.34*ss(.35,.95,au)*ss(.98,.7,x);Q[0]*=f;Q[1]*=f;Q[2]*=f}
+   for(const[a,b,dr]of drops){const ds=(x-a)*TH,du=(uu-b)*.42,m=1-.3*Math.exp(-((ds+.9*dr)**2+du*du)/(dr*dr));Q[0]*=m;Q[1]*=m;Q[2]*=m;mt(Q,C.white,.92*Math.exp(-(ds*ds+du*du)/(.75*dr)**2))}});
+  add(Rn*Cn,pe,g0.p,nrmG(g0.p,Rn,Cn),cg.c,TU,g1.p,nrmG(g1.p,Rn,Cn),0,null)}
+ for(let j=0;j<7;j++){const o=[Math.cos(TAU*j/6),0,Math.sin(TAU*j/6)].map(v=>v*(j==6?0:.13)),tl=j==6?.46:.5;
+  const ln=[[o[0]*.4,o[1]*.4,o[2]*.4],[o[0],o[1]+tl*.5,o[2]],[o[0]*1.15,o[1]*1.15+tl,o[2]*1.15]].map(p=>{const x=p[0]*size,y=p[1]*size,z=p[2]*size;return[0,1,2].map(k=>x*F[0][k]+y*F[1][k]+z*F[2][k])});
+  const t=tube(ln,j==6?[.05,.05,.07]:[.014,.018,.036],SP),tint=new Float32Array(t.n*t.m*3);
+  for(let i=0;i<t.n;i++){const cc=(j==6||i/(t.n-1)<=.45)?C.pistil:C.anther;for(let q=0;q<t.m;q++)tint.set(cc,(i*t.m+q)*3)}
+  add(t.n*t.m,pe,t.pos,t.nr,tint,SM,null,null,0,null)}}
+function leaf(k){const az=TAU*k*.618,reach=r1.u(.7,1.75),x=reach*Math.sin(az),z=reach*Math.cos(az)*.8,end=[x-KNOT[0],dome(x,z)-r1.u(0,.55)-KNOT[1],z-KNOT[2]];item(LF,k/LEAFS,end);
+ const path=resamp(bez([[0,0,0],[end[0]*.2,end[1]*.35,end[2]*.2],[end[0]*.6,end[1]*.75,end[2]*.6],end],60),Math.floor(5/SP)),n=path.length,nv=Math.floor(.55/SP),v=lin(-1,1,nv),out=nz([x+1e-6,1e-6,z+1e-6]),sc=cr([0,1,0],out),rr=r1.u(-.5,.5),side=nz([sc[0]+rr*out[0],sc[1]+rr*out[1],sc[2]+rr*out[2]]),wm=r1.u(.17,.25);
+ const g=grid(n,nv,(i,j,P,Q)=>{const t=i/(n-1),w=wm*Math.sin(PI*t**1.5)**.8,vv=v[j];for(let q=0;q<3;q++)P[q]=path[i][q]+side[q]*w*vv+out[q]*.1*vv*vv;lp3(Q,C.ld,C.ll,clip(.2+.6*t-.3*Math.exp(-((vv/.16)**2))+.12*Math.cos(vv*16),0,1))});
+ add(n*nv,g.p,null,nrmG(g.p,n,nv),g.c,LF,null,null,0,null)}
+function spray(k){const az=TAU*k*.618,reach=1.85*Math.sqrt((k+.5)/SPRAYS);let x=reach*Math.sin(az),z=reach*Math.cos(az)*(Math.cos(az)>0?.55:.85);x*=z>0?.82:1;
+ const lift=z<-.3?.75+.35*r1():.3*r1()+.42,end=[x,dome(x,z)+lift,z];item(BL,k/SPRAYS,[end[0]-KNOT[0],end[1]-KNOT[1],end[2]-KNOT[2]]);
+ const path=stem(end,.014,C.twig,SM),col=BLOS[r1.i(4)],nb=Math.max(30,Math.floor(.1/SP**2)),ball=new Float32Array(nb*3);
+ for(let i=0;i<nb;i++){const b=nz([r2.n(),r2.n(),r2.n()]);ball.set(b,3*i)}
+ for(let j=0;j<BPS;j++){const root=path[Math.floor(path.length*r1.u(.8,.99))],dv=nz([r1.n(),r1.n()+.9,r1.n()]),ln=r1.u(.16,.44),e2=[0,1,2].map(q=>root[q]+dv[q]*ln),nt=Math.max(4,Math.floor(.5/SP)),tw=new Float32Array(nt*3);
+  for(let i=0;i<nt;i++)for(let q=0;q<3;q++)tw[3*i+q]=root[q]+(e2[q]-root[q])*i/(nt-1);
+  add(nt,tw,null,[0,.5,.8],C.twig.map(v=>v*.9),SM,null,null,0,null);
+  const rs=r1.u(.032,.054),br=r1.u(.85,1.05),bl=new Float32Array(nb*3);for(let i=0;i<nb*3;i++)bl[i]=ball[i]*rs;
+  add(nb,e2,bl,ball,col.map(v=>v*br),BL,null,null,0,null)}}
+paper();ribbon();TULIPS.forEach(([x,z],k)=>tulip(k,[x,dome(x,z),z]));for(let k=0;k<LEAFS;k++)leaf(k);for(let k=0;k<SPRAYS;k++)spray(k);
+const FIXED=N,NI=kinds.length,PH=Array.from({length:NI},()=>r1.u(0,TAU));
+// ---------- animation state ----------
+const SPAN={[PA]:PT,[RI]:RT,[TU]:TT,[LF]:TT,[BL]:SPT};
+function state(t,phase){const grow=new Float32Array(NI),bloom=new Float32Array(NI),sway=new Float32Array(NI*3),entry=new Float32Array(NI*3);let bs=0,bc=0;
+ for(let i=0;i<NI;i++){const k=kinds[i],[b0,e0]=SPAN[k],plant=k==TU||k==LF||k==BL,len=(plant?ENTRY_F:1)*(e0-b0),b=b0+delays[i]*(e0-b0-len);let g=clip((t-b)/len,0,1);
+  const gl=plant?(1-g)**2.4:0,dip=plant?ENTRY_DIP*Math.sin(PI*clip((g-.62)/.38,0,1))**2:0,mag=ENTRY_D*gl-dip,h=heads[i];
+  entry[3*i]=h[0]*mag+.16*gl*Math.sin(5*g+PH[i]);entry[3*i+1]=h[1]*mag;entry[3*i+2]=h[2]*mag;
+  grow[i]=plant?(g>0?1:0):k==PA?ss(0,1,g):g;
+  const late=BT[0]+.35*delays[i]*(BT[1]-BT[0]);let bl=ss(0,1,(t-late)/(.65*(BT[1]-BT[0])));bl*=1-BREATH*(.5-.5*Math.cos(phase+PH[i]*.3));bloom[i]=bl;if(k==TU){bs+=bl;bc++}
+  sway[3*i]=SWAY*Math.sin(2*phase+PH[i])*(1-gl);sway[3*i+2]=SWAY*Math.cos(phase+PH[i])*(1-gl)}
+ return{grow,bloom,sway,entry,mean:bs/bc}}
+const OUT={p:new Float32Array(FIXED*3),id:new Int32Array(FIXED),o:new Float32Array(FIXED),f:new Float32Array(FIXED),bloom:0};
+function positions(t,phase,ids){const g=state(t,phase),n=ids.length,{p,id,o:op,f:fr}=OUT;let m=0;
+ for(let q=0;q<n;q++){const i=ids[q],o=i*S,it=D[o+18],part=g.grow[it];if(t<1&&!(part>0&&D[o+15]<=1.25*part))continue;
+  const pa=D[o+17]===PA,rise=(t<1&&pa)?.3+.7*part:1,ob=g.bloom[it],b=D[o+16],e=t<1;
+  p[3*m]=D[o]*rise+D[o+3]*ob+g.sway[3*it]*b+(e?g.entry[3*it]:0);p[3*m+1]=KNOT[1]+D[o+1]+D[o+4]*ob+(e?g.entry[3*it+1]:0);p[3*m+2]=D[o+2]*rise+D[o+5]*ob+g.sway[3*it+2]*b+(e?g.entry[3*it+2]:0);
+  id[m]=i;op[m]=ob;let fv=0;if(e){const edge=Math.exp(-(1.25*part-D[o+15])/.07)*ss(1,.8,part),inner=.75*ob*(1-ob)*(D[o+17]===TU?1:0);fv=GROW*(pa?edge:inner*ss(1,.85,t))}fr[m]=fv;m++}
+ OUT.bloom=g.mean;return m}
+function view(ph){const yaw=TURN*PI/180*Math.sin(ph),tl=TILT*PI/180,cy=Math.cos(yaw),sy=Math.sin(yaw),cx=Math.cos(tl),sx=Math.sin(tl),Pm=[[1,0,0],[0,cx,-sx],[0,sx,cx]],Y=[[cy,0,sy],[0,1,0],[-sy,0,cy]],R=[];
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++){let s=0;for(let k=0;k<3;k++)s+=Pm[i][k]*Y[k][j];R.push(s)}return R}
+// ---------- loose petals ----------
+const PR=13,PC=10,PN=PR*PC,pS=lin(0,1,PR),pU=lin(-1,1,PC),pg=grid(PR,PC,(i,j,P,Q)=>{const s=pS[i],u=pU[j],w=.4*Math.sin(PI*(.1+.82*s))**.7;P[0]=w*u;P[1]=.16*u*u+.22*(s-.5)**2;P[2]=s-.5;lp3(Q,C.base,C.pink,ss(0,.35,s));mt(Q,C.pale,.7*u*u)});
+const pShape=pg.p,pNorm=nrmG(pg.p,PR,PC),pTone=pg.c;
+const pBr=Float32Array.from({length:NP},()=>r3.u(.82,1.05)),pSize=Float32Array.from({length:NP},()=>r3.u(...PSIZE)),pAxis=Array.from({length:NP},()=>nz([r3.n(),r3.n(),r3.n()])),pAng=Float32Array.from({length:NP},()=>r3.u(0,TAU)),pDrift=Float32Array.from({length:NP},()=>r3.u(0,TAU)),pSpin=Float32Array.from({length:NP},()=>2+r3.i(3));
+const perm=Array.from({length:NP},(_,i)=>i).sort(()=>r3()-.5),pLaunch=Float32Array.from(perm,i=>i/(NP-1)*(1-VF)),pAround=Float32Array.from({length:NP},(_,i)=>TAU*(i%VA)/VA+.16*r3.n()),pSpread=Float32Array.from({length:NP},()=>r3.u(.92,1.14)),pStart=Float32Array.from({length:NP},(_,i)=>(i*.618)%1),pHome=Float32Array.from({length:NP},(_,i)=>(i%2?-1:1)*r3.u(.2,1)**.6*VW*.52),pDepth=Float32Array.from({length:NP},(_,i)=>i%4==0?2.7:-3.2);
+const LP={p:new Float32Array(NP*PN*3),n:new Float32Array(NP*PN*3),c:new Float32Array(NP*PN*3),cnt:0};
+function petals(t,phase){const count=t<1?NP:NFALL,sz=new Float32Array(count),ps=new Float32Array(count*3);
+ for(let i=0;i<count;i++){const fall=(((pStart[i]+phase/TAU)%1)+1)%1,x=pHome[i]+.4*Math.sin(phase+pDrift[i])+.14*Math.sin(3*phase+pDrift[i]);let X=x,Y=5.7-11.6*fall,Z=pDepth[i],s=pSize[i]*ss(0,.03,fall)*ss(1,.97,fall),ang=pAng[i]+pSpin[i]*phase;
+  if(t<1){const p=clip((t-pLaunch[i])/VF,0,1),orb=pAround[i]+TAU*VT*p**.85,rad=pSpread[i]*(1.3+2.3*p**.75),tl=TILT*PI/180,hh=-5.4+11.6*p**1.15,tw=rad*Math.cos(orb),sw=[rad*Math.sin(orb),hh*Math.cos(tl)-tw*Math.sin(tl),hh*Math.sin(tl)+tw*Math.cos(tl)],st=ss(.5,1,t)*(i<NFALL?1:0);
+   X=sw[0]+(X-sw[0])*st;Y=sw[1]+(Y-sw[1])*st;Z=sw[2]+(Z-sw[2])*st;s=s*st+pSize[i]*ss(0,.08,p)*ss(1,.94,p)*(1-st);s*=i<NFALL?ss(.15,.9,Math.abs(2*st-1)):1;ang+=5*p}
+  s*=1-ss(.2,-.5,X)*ss(-4,-4.7,Y);sz[i]=s;ps[3*i]=X;ps[3*i+1]=Y;ps[3*i+2]=Z;sz[i]=s;pAng_tmp[i]=ang}
+ let n=0;for(let i=0;i<count;i++){if(!(sz[i]>.01))continue;const a=pAxis[i],c=Math.cos(pAng_tmp[i]),s=Math.sin(pAng_tmp[i]),k=1-c,
+  R=[c+a[0]*a[0]*k,-a[2]*s+a[0]*a[1]*k,a[1]*s+a[0]*a[2]*k,a[2]*s+a[1]*a[0]*k,c+a[1]*a[1]*k,-a[0]*s+a[1]*a[2]*k,-a[1]*s+a[2]*a[0]*k,a[0]*s+a[2]*a[1]*k,c+a[2]*a[2]*k];
+  for(let j=0;j<PN;j++){const x=pShape[3*j],y=pShape[3*j+1],z=pShape[3*j+2],o=3*n,nx=pNorm[3*j],ny=pNorm[3*j+1],nzz=pNorm[3*j+2];
+   LP.p[o]=(R[0]*x+R[1]*y+R[2]*z)*sz[i]+ps[3*i];LP.p[o+1]=(R[3]*x+R[4]*y+R[5]*z)*sz[i]+ps[3*i+1];LP.p[o+2]=(R[6]*x+R[7]*y+R[8]*z)*sz[i]+ps[3*i+2];
+   LP.n[o]=R[0]*nx+R[1]*ny+R[2]*nzz;LP.n[o+1]=R[3]*nx+R[4]*ny+R[5]*nzz;LP.n[o+2]=R[6]*nx+R[7]*ny+R[8]*nzz;
+   LP.c[o+1]=pTone[3*j+1]*pBr[i];LP.c[o+2]=pTone[3*j+2]*pBr[i];LP.c[o]=pTone[3*j]*pBr[i];n++}}
+ LP.cnt=n}
+const pAng_tmp=new Float32Array(NP);
+// ---------- scene ----------
+const KMAX=FIXED+NP*PN,PB=new Float32Array(KMAX*3),CELL=new Int32Array(KMAX),DEP=new Float32Array(KMAX),NEAR=new Float32Array(TOT);
+const SHN=[0,.1,.08,.12,.05,.08,.4,.1],AMB=[0,.5,.42,.36,.66,.42,.5,.6],SH=[0,0,0];
+function project(K){NEAR.fill(Infinity);for(let i=0;i<K;i++){const d=CD-PB[3*i+2],sc=FOCAL/d,x=CX+sc*PB[3*i],y=CY-sc*(PB[3*i+1]-CEN),col=Math.floor(x/CELLW),row=Math.floor(y/CELLH);DEP[i]=d;
+  if(col>=0&&col<COLS&&row>=0&&row<ROWS){const c=row*COLS+col;CELL[i]=c;if(d<NEAR[c])NEAR[c]=d}else CELL[i]=-1}}
+function rot(R,x,y,z,o,k){o[k]=R[0]*x+R[1]*y+R[2]*z;o[k+1]=R[3]*x+R[4]*y+R[5]*z;o[k+2]=R[6]*x+R[7]*y+R[8]*z}
+let VIS=null,FORM=null;
+async function findVisible(moments,slack,label){const seen=new Uint8Array(FIXED),all=new Int32Array(FIXED).map((_,i)=>i);let n=0;
+ for(const[t,ph]of moments){const m=positions(t,ph,all),R=view(ph);for(let i=0;i<m;i++)rot(R,OUT.p[3*i],OUT.p[3*i+1],OUT.p[3*i+2],PB,3*i);project(m);
+  for(let i=0;i<m;i++){const c=CELL[i];if(c>=0&&DEP[i]<=NEAR[c]+slack)seen[OUT.id[i]]=1}
+  document.getElementById("msg").textContent="growing bouquet… "+label+" "+(++n)+"/"+moments.length;await new Promise(r=>setTimeout(r,0))}
+ const r=[];for(let i=0;i<FIXED;i++)if(seen[i])r.push(i);return Int32Array.from(r)}
+function shade(nx,ny,nz_,px,py,pz,cr_,cg,cb,mat,fr,phase){let vx=-px,vy=-py,vz=CD-pz;const vl=Math.hypot(vx,vy,vz)||1e-9;vx/=vl;vy/=vl;vz/=vl;
+ const nl=Math.hypot(nx,ny,nz_)||1e-9;nx/=nl;ny/=nl;nz_/=nl;if(nx*vx+ny*vy+nz_*vz<0){nx=-nx;ny=-ny;nz_=-nz_}
+ const nk=nx*KEY[0]+ny*KEY[1]+nz_*KEY[2],diff=Math.max((nk+.3)/1.3,0);let hx=KEY[0]+vx,hy=KEY[1]+vy,hz=KEY[2]+vz;const hl=Math.hypot(hx,hy,hz)||1e-9,mir=Math.max((nx*hx+ny*hy+nz_*hz)/hl,0);
+ const amb=AMB[mat],across=px*.8+py*.6-pz*.25+SUN_DRIFT*Math.sin(phase),sun=ss(-.35,.35,Math.sin(across*1.55+.9)+.45),thr=(mat===TU||mat===PE||mat===LF)?Math.max(-nk,0):0;
+ const light=(amb+(1.12-amb)*diff+TRANSL*thr)*(1-SUN_SHADOW*(1-sun)),spec=255*SHN[mat]*sun*mir**20;
+ SH[0]=cr_*light*(C.shade[0]+(C.sun[0]-C.shade[0])*sun)/255+spec+C.glow[0]*fr;SH[1]=cg*light*(C.shade[1]+(C.sun[1]-C.shade[1])*sun)/255+spec+C.glow[1]*fr;SH[2]=cb*light*(C.shade[2]+(C.sun[2]-C.shade[2])*sun)/255+spec+C.glow[2]*fr}
+function blur(a,Rr,Cc,r,axis){const o=new Float32Array(a.length),len=axis?Cc:Rr,lines=axis?Rr:Cc,step=axis?1:Cc,w=2*r+1;
+ for(let l=0;l<lines;l++){const base=axis?l*Cc:l;let s=0;for(let k=-r;k<=r;k++)s+=a[base+clip(k,0,len-1)*step];for(let i=0;i<len;i++){o[base+i*step]=s/w;s+=a[base+clip(i+r+1,0,len-1)*step]-a[base+clip(i-r,0,len-1)*step]}}return o}
+const SUM=new Float32Array(TOT*3),CNT=new Uint16Array(TOT),MAT=new Uint8Array(TOT),COLR=new Float32Array(TOT*3);
+function renderScene(phase,t){const R=view(phase),m=positions(t,phase,t>=1?VIS:FORM);petals(t,phase);const K=m+LP.cnt,tmp=[0,0,0];
+ for(let i=0;i<m;i++)rot(R,OUT.p[3*i],OUT.p[3*i+1],OUT.p[3*i+2],PB,3*i);PB.set(LP.p.subarray(0,LP.cnt*3),3*m);project(K);
+ SUM.fill(0);CNT.fill(0);MAT.fill(0);const lf=.14*(1-ss(.6,1,t));
+ for(let i=0;i<K;i++){const c=CELL[i];if(c<0||DEP[i]>NEAR[c]+.045)continue;const px=PB[3*i],py=PB[3*i+1],pz=PB[3*i+2];let mat;
+  if(i<m){const o=OUT.id[i]*S,op=OUT.o[i];mat=D[o+17];rot(R,D[o+6]+(D[o+9]-D[o+6])*op,D[o+7]+(D[o+10]-D[o+7])*op,D[o+8]+(D[o+11]-D[o+8])*op,tmp,0);shade(tmp[0],tmp[1],tmp[2],px,py,pz,D[o+12],D[o+13],D[o+14],mat,OUT.f[i],phase)}
+  else{const j=(i-m)*3;mat=PE;shade(LP.n[j],LP.n[j+1],LP.n[j+2],px,py,pz,LP.c[j],LP.c[j+1],LP.c[j+2],mat,lf,phase)}
+  SUM[3*c]+=SH[0];SUM[3*c+1]+=SH[1];SUM[3*c+2]+=SH[2];CNT[c]++;if(DEP[i]===NEAR[c])MAT[c]=mat}
+ const filled=new Float32Array(TOT),depth=new Float32Array(TOT),closest=new Float32Array(TOT);
+ for(let c=0;c<TOT;c++){filled[c]=(isFinite(NEAR[c])&&MAT[c]!==PE)?NEAR[c]:99;depth[c]=Math.min(filled[c],CD+3)}
+ for(let r=0;r<ROWS;r++)for(let q=0;q<COLS;q++){const c=r*COLS+q;closest[c]=Math.min(r>0?filled[c-COLS]:99,r<ROWS-1?filled[c+COLS]:99,q>0?filled[c-1]:99,q<COLS-1?filled[c+1]:99)}
+ const rad=Math.max(2,Math.round(.16/VW*COLS)),around=blur(blur(depth,ROWS,COLS,rad,1),ROWS,COLS,Math.max(1,Math.round(rad*CELLW/CELLH)),0),fade=.55+.45*ss(0,.7,t);
+ for(let c=0;c<TOT;c++){const n=Math.max(CNT[c],1),k=MAT[c]===PE?1:(1-OCC*ss(.02,.85,depth[c]-around[c]))*(1-OUTLINE*ss(.06,.35,filled[c]-closest[c])),g=k*BRIGHT*fade/n;
+  let r=SUM[3*c]*g,gg=SUM[3*c+1]*g,b=SUM[3*c+2]*g;const mx=Math.max(r,gg,b,255),s=255/mx;COLR[3*c]=clip(r*s,0,255);COLR[3*c+1]=clip(gg*s,0,255);COLR[3*c+2]=clip(b*s,0,255)}
+ return OUT.bloom}
+// ---------- painter ----------
+const cv=document.getElementById("c"),ctx=cv.getContext("2d");
+const gc=document.createElement("canvas");gc.width=GW;gc.height=GH;const gx=gc.getContext("2d"),img=gx.createImageData(GW,GH),U32=new Uint32Array(img.data.buffer);
+const rc=document.createElement("canvas");rc.width=108;rc.height=192;const rx=rc.getContext("2d"),rimg=rx.createImageData(108,192);
+const b1=document.createElement("canvas");b1.width=180;b1.height=320;const b1x=b1.getContext("2d");
+const b2=document.createElement("canvas");b2.width=45;b2.height=80;const b2x=b2.getContext("2d");
+const chars=[...new Set(TOK.flat().join(""))].sort(),BLANK=chars.indexOf(" "),ATL=[];
+(()=>{const a=document.createElement("canvas");a.width=CELLW;a.height=CELLH;const x=a.getContext("2d",{willReadFrequently:true});x.font="bold 9px "+FONTS;x.textBaseline="middle";
+ for(const ch of chars){x.fillStyle="#000";x.fillRect(0,0,CELLW,CELLH);x.fillStyle="#fff";x.fillText(ch,0,CELLH/2+.5);const d=x.getImageData(0,0,CELLW,CELLH).data,g=new Float32Array(CELLW*CELLH);for(let i=0;i<g.length;i++)g[i]=Math.round(255*(FILL+(1-FILL)*d[4*i]/255))/255;ATL.push(g)}})();
+const TOKC=TOK.flat().map(s=>[...s].map(ch=>chars.indexOf(ch)));
+const grain=Float32Array.from({length:108*192},()=>r4()),RAYA=new Float32Array(108*192),RAYF=new Float32Array(108*192),RAYH=new Float32Array(108*192);
+for(let i=0;i<108;i++)for(let j=0;j<192;j++){const x=i/107,y=j/191*H/W,k=j*108+i;RAYA[k]=Math.atan2(y+.2,x+.25);RAYF[k]=ss(2,.25,Math.hypot(x+.25,y+.2));RAYH[k]=Math.exp(-((x-.5)**2/.16+(y-.72)**2/.3))}
+const dust=Array.from({length:DUSTN},()=>[r4(),r4(),r4(),r4()]),dustSpd=Array.from({length:DUSTN},()=>1+r4.i(2));
+const vig=(()=>{const g=ctx.createRadialGradient(W/2,H/2,H*.28,W/2,H/2,H*.68);g.addColorStop(0,"rgba(0,0,0,0)");g.addColorStop(1,"rgba(0,0,0,.55)");return g})();
+function draw(sec){const phase=TAU*(sec-INTRO)/LOOP,t=Math.min(sec/INTRO,1),bloom=renderScene(phase,t);let letters=0;U32.fill(0xFF000000);
+ for(let r=0;r<ROWS;r++)for(let q=0;q<COLS;q++){const c=r*COLS+q,cr_=COLR[3*c],cg=COLR[3*c+1],cb=COLR[3*c+2];if(.3*cr_+.59*cg+.11*cb<6)continue;const lt=.3*cr_+.59*cg+.11*cb,tk=MAT[c]*3+(lt>52)+(lt>118),tc=TOKC[tk],ch=tc[(q+5*r)%tc.length];if(ch===BLANK)continue;letters++;
+  const at=ATL[ch];for(let py=0;py<CELLH;py++){let b=(r*CELLH+py)*GW+q*CELLW;for(let px=0;px<CELLW;px++,b++){const v=at[py*CELLW+px];U32[b]=0xFF000000|((cb*v)<<16)|((cg*v)<<8)|(cr_*v)}}}
+ gx.putImageData(img,0,0);
+ const sp=Math.sin(phase),sp1=Math.sin(phase+1),gl=RAYL*ss(.15,.95,t),rd=rimg.data;
+ for(let k=0;k<108*192;k++){const a=RAYA[k],sh=.5+.28*Math.sin(a*23+.9*sp)+.22*Math.sin(a*41-1.3*sp1),be=clip(sh,0,1)**2*RAYF[k],g=gl*(.75*be+.55*RAYH[k]);for(let q=0;q<3;q++)rd[4*k+q]=Math.min(255,Math.max(g*C.ray[q],C.bg[q])+grain[k]);rd[4*k+3]=255}
+ rx.putImageData(rimg,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.globalCompositeOperation="source-over";ctx.globalAlpha=1;ctx.drawImage(rc,0,0,W,H);
+ ctx.globalCompositeOperation="lighten";ctx.drawImage(gc,0,0);
+ b1x.drawImage(cv,0,0,180,320);b2x.drawImage(b1,0,0,45,80);ctx.globalCompositeOperation="lighter";ctx.globalAlpha=.30;ctx.drawImage(b1,0,0,W,H);ctx.globalAlpha=.55;ctx.drawImage(b2,0,0,W,H);
+ ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";ctx.fillStyle=vig;ctx.fillRect(0,0,W,H);
+ ctx.textAlign="center";ctx.textBaseline="middle";ctx.font="24px "+FONTS;ctx.fillStyle="rgb("+C.dust+")";const turn=phase/TAU;
+ dust.forEach(([x,y,off,gw],i)=>{const at=(((y-dustSpd[i]*turn)%1)+1)%1,px=(x+.02*Math.sin(phase+TAU*off))*W,py=at*H,row=Math.floor(py/CELLH),col=Math.floor(px/CELLW);
+  if(row<0||row>=ROWS||col<0||col>=COLS||MAT[row*COLS+col])return;const shine=(.5+.5*Math.sin(3*phase+TAU*gw))**2*Math.sin(PI*at);ctx.globalAlpha=clip(shine*ss(.3,1,t),0,1);ctx.fillText(".+*"[Math.floor(gw*3)],Math.round(px),Math.round(py))});
+ ctx.globalAlpha=1;ctx.textAlign="left";ctx.textBaseline="top";ctx.font="25px "+FONTS;const line=36,top=H-56-line*3,pct=Math.round(bloom*100)+"%";
+ [[USER,"rgb(190,190,190)"],["tulips "+TULIPS.length+"   bloom "+pct.padStart(4," "),"rgb(130,130,130)"],["letters "+letters.toLocaleString("en-US"),"rgb(130,130,130)"]].forEach(([s,c],i)=>{ctx.fillStyle=c;ctx.fillText(s,56,top+i*line)})}
+// ---------- run ----------
+let sec=0,paused=false,last=0;
+function frame(ts){requestAnimationFrame(frame);if(!last)last=ts;const dt=ts-last;if(dt<1000/FPS-4)return;last=ts;if(!paused)sec+=Math.min(dt/1000,.1);draw(sec)}
+const bp=document.getElementById("bp");
+const pause=()=>{paused=!paused;bp.textContent=paused?"play":"pause"},restart=()=>{sec=0};
+function rec(){if(!window.MediaRecorder)return;const ch=[],mr=new MediaRecorder(cv.captureStream(FPS),{mimeType:MediaRecorder.isTypeSupported("video/webm;codecs=vp9")?"video/webm;codecs=vp9":"video/webm"});
+ mr.ondataavailable=e=>ch.push(e.data);mr.onstop=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(ch,{type:"video/webm"}));a.download="tulip_bouquet.webm";a.click()};sec=0;paused=false;mr.start();setTimeout(()=>mr.stop(),(INTRO+LOOP)*1000)}
+bp.onclick=pause;document.getElementById("br").onclick=restart;document.getElementById("bs").onclick=rec;
+addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();pause()}else if(e.key==="r")restart();else if(e.key==="s")rec()});
+(async()=>{VIS=await findVisible(Array.from({length:20},(_,i)=>[1,TAU*i/20]),.12,"shape");
+ FORM=await findVisible(Array.from(lin(.04,1,30),t=>[t,TAU*(t-1)*INTRO/LOOP]),.22,"intro");
+ document.getElementById("msg").remove();requestAnimationFrame(frame)})();
+</script></body></html>
